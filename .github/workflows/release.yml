@@ -61,6 +61,7 @@ jobs:
 
   bump-version:
     needs: release
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
     runs-on: ubuntu-latest
