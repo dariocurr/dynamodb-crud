@@ -59,7 +59,7 @@ jobs:
         with:
           tag_name: ${{ needs.release.outputs.tag }}
 
-  update-branches:
+  bump-version:
     needs: release
     permissions:
       contents: write
@@ -67,6 +67,8 @@ jobs:
     steps:
       - name: checkout origin repo
         uses: actions/checkout@v7.0.1
+        with:
+          ref: main
 
       - name: setup rust
         uses: dtolnay/rust-toolchain@master
@@ -75,19 +77,6 @@ jobs:
 
       - name: cache rust
         uses: Swatinem/rust-cache@v2.9.3
-
-      - name: merge main -> dev
-        uses: devmasx/merge-branch@v1.4.0
-        with:
-          from_branch: main
-          target_branch: dev
-          github_token: ${{ github.token }}
-          type: now
-
-      - name: checkout origin repo
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: dev
 
       - name: install cargo-release
         run: cargo install cargo-release
