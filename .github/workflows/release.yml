@@ -44,7 +44,7 @@ jobs:
         run: |
           git fetch origin main
           if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
-            echo "::error::main moved since this release started: run it again"
+            echo "::error::main moved since this release started: start a new release run (a re-run keeps the old commit)"
             exit 1
           fi
 
