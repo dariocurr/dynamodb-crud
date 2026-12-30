@@ -39,6 +39,15 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
 
+      - name: check that main has not moved
+        # An automerge since this run started would make the push fail after the crate is published.
+        run: |
+          git fetch origin main
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            echo "::error::main moved since this release started: start a new release run (a re-run keeps the old commit)"
+            exit 1
+          fi
+
       - name: release rust library
         run: cargo release --execute --no-confirm --tag-prefix "" --unpublished
 
@@ -92,4 +101,5 @@ jobs:
           cargo release version patch --execute --no-confirm
           git add Cargo.toml Cargo.lock
           git commit --message "ci: update patch version"
+          git pull --rebase origin main
           git push
