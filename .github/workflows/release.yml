@@ -92,4 +92,5 @@ jobs:
           cargo release version patch --execute --no-confirm
           git add Cargo.toml Cargo.lock
           git commit --message "ci: update patch version"
+          git pull --rebase origin main
           git push

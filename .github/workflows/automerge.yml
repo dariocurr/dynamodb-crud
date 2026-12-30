@@ -3,6 +3,8 @@ name: automerge
 # Squash-merges a pull request once every check on its head commit is green. Only pull requests from
 # the repository owner or Dependabot, from a branch of this repository: others wait for a person.
 # Runs from the default branch, so a pull request cannot change these rules for itself.
+# It acts once per `validate` run, on the checks reported by then. If another check goes green later
+# (a re-run, say), re-run this workflow or merge by hand.
 on:
   workflow_run:
     workflows:
@@ -11,9 +13,10 @@ on:
       - completed
 
 permissions:
+  actions: write
   checks: read
   contents: write
-  pull-requests: write
+  pull-requests: read
   statuses: read
 
 jobs:
@@ -59,5 +62,27 @@ jobs:
             sleep 20
           done
 
-          # `sha` makes GitHub refuse the merge if the branch moved after these checks.
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$number/merge" -f merge_method=squash -f sha="$HEAD_SHA" --jq .message
+          # `sha` makes GitHub refuse the merge if the branch moved after these checks. Retried
+          # because two merges at once can make one of them fail.
+          merged=false
+          for attempt in 1 2 3; do
+            if gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$number/merge" -f merge_method=squash -f sha="$HEAD_SHA" --jq .message; then
+              merged=true
+              break
+            fi
+            sleep $((attempt * 10))
+          done
+          if [ "$merged" = false ]; then
+            # GitHub may refuse this token a pull request that edits workflows: it has no such permission.
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$number/files?per_page=100" --jq '.[].filename')
+            if grep -q '^\.github/workflows/' <<< "$files"; then
+              echo "::warning::Pull request $number edits workflow files: merge it by hand"
+              exit 0
+            fi
+            echo "::error::Pull request $number could not be merged"
+            exit 1
+          fi
+
+          # A merge with this token does not start the push workflows. Start `validate` on the merged
+          # code: the pull request may have been checked against an older base.
+          gh workflow run validate.yml --repo "$GITHUB_REPOSITORY" --ref "$BASE"
