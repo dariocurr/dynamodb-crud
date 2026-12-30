@@ -1,0 +1,63 @@
+name: automerge
+
+# Squash-merges a pull request once every check on its head commit is green. Only pull requests from
+# the repository owner or Dependabot, from a branch of this repository: others wait for a person.
+# Runs from the default branch, so a pull request cannot change these rules for itself.
+on:
+  workflow_run:
+    workflows:
+      - validate
+    types:
+      - completed
+
+permissions:
+  checks: read
+  contents: write
+  pull-requests: write
+  statuses: read
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE: ${{ github.event.repository.default_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - name: merge the pull request
+        run: |
+          number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" --jq '
+            [.[] | select(.state == "open" and (.draft | not) and .head.sha == env.HEAD_SHA and .base.ref == env.BASE
+              and (.user.login == env.OWNER or .user.login == "dependabot[bot]"))][0].number // empty')
+          if [ -z "$number" ]; then
+            echo "No pull request to merge for $HEAD_SHA"
+            exit 0
+          fi
+
+          # Other checks (CodeQL, pre-commit.ci) can finish after `validate`: wait for them.
+          while true; do
+            checks=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?per_page=100" --jq '
+              .check_runs[] | if .status != "completed" then "pending \(.name)"
+                elif (.conclusion | IN("success", "skipped", "neutral")) then empty
+                else "failed \(.name)" end')
+            statuses=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/status?per_page=100" --jq '
+              .statuses[] | if .state == "pending" then "pending \(.context)"
+                elif .state == "success" then empty
+                else "failed \(.context)" end')
+            results=$(printf '%s\n%s\n' "$checks" "$statuses")
+            if grep '^failed ' <<< "$results"; then
+              echo "::error::Pull request $number not merged: a check failed"
+              exit 1
+            fi
+            if ! grep '^pending ' <<< "$results"; then break; fi
+            sleep 20
+          done
+
+          # `sha` makes GitHub refuse the merge if the branch moved after these checks.
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$number/merge" -f merge_method=squash -f sha="$HEAD_SHA" --jq .message
